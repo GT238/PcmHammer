@@ -94,6 +94,98 @@ public partial class MainWindowViewModel : ObservableObject
 
     #endregion
 
+    #region Host integration
+    // For a program that shows the flasher beside other screens (PcmSuite shows it beside the Logger and a Tuner). None of this
+    // is set by PCM Hammer itself, and with none of it set the flasher behaves exactly as on its own.
+
+    /// <summary>
+    /// The host supplies the interface, already opened and initialized, so its screens share one connection. When this is set,
+    /// Select Device asks the host for it (null: the host has none connected) instead of showing the device picker, and
+    /// <see cref="ReleaseDevice"/> lets it go without closing it, because the host owns it. Enable4x is the host's 4x setting.
+    /// </summary>
+    public Func<Task<(Device Device, bool Enable4x)?>>? HostDevice { get; set; }
+
+    // True while SelectedDevice came from HostDevice, so ReleaseDevice must not close it.
+    private bool _deviceFromHost;
+
+    /// <summary>Where Read saves by default (the host's project reads folder), with a dated file name. Null: the usual dialog.</summary>
+    public string? HostReadsFolder { get; set; }
+
+    /// <summary>Where the BIN picker for Write, Verify and the like starts (the host's project folder). Null: the last BIN folder.</summary>
+    public string? HostBinFolder
+    {
+        get => _fileDialogService.HostBinFolder;
+        set => _fileDialogService.HostBinFolder = value;
+    }
+
+    /// <summary>
+    /// A BIN the host has chosen for the next Write, Verify or Compare (PcmSuite: "Send to Flash" from the Tuner). It is used once,
+    /// instead of the file picker, then cleared; every check that follows a picked file still runs. Ignored if the file is gone.
+    /// </summary>
+    public string? PreselectedBinPath { get; set; }
+
+    /// <summary>The BIN for an operation: the host's preselected file once, else the file picker.</summary>
+    private async Task<string?> PickBinFileAsync()
+    {
+        string? preselected = PreselectedBinPath;
+        PreselectedBinPath = null;
+        if (!string.IsNullOrWhiteSpace(preselected) && File.Exists(preselected))
+        {
+            _logger.AddUserMessage("Using the file chosen in the host program: " + preselected);
+            return preselected;
+        }
+
+        return await _fileDialogService.OpenBinFileDialog();
+    }
+
+    /// <summary>
+    /// Let go of the interface: close it if the flasher opened it, or just drop it if the host supplied it. Not while an
+    /// operation is running (returns false).
+    /// </summary>
+    public bool ReleaseDevice()
+    {
+        if (IsOperationRunning)
+        {
+            return false;
+        }
+
+        if (SelectedDevice != null && !_deviceFromHost)
+        {
+            try
+            {
+                SelectedDevice.Dispose();
+            }
+            catch
+            {
+                // Best effort: the port is being released regardless.
+            }
+        }
+
+        _deviceFromHost = false;
+        PcmFlasher = null;
+        PcmReader = null;
+        Vehicle = null;
+        SelectedDevice = null;
+        return true;
+    }
+
+    /// <summary>Take the host's interface (see <see cref="HostDevice"/>). Returns false when the host has none connected.</summary>
+    private async Task<bool> UseHostDeviceAsync()
+    {
+        (Device Device, bool Enable4x)? host = await HostDevice!();
+        if (host == null)
+        {
+            StatusText = "No interface is connected. Connect one first.";
+            return false;
+        }
+
+        _deviceFromHost = true;
+        InitializeDeviceAndVehicle(host.Value.Device, host.Value.Enable4x);
+        StatusText = "Ready";
+        return true;
+    }
+    #endregion
+
     #region Commands
     [RelayCommand]
     public async Task CopyLog(string logText)
@@ -274,6 +366,12 @@ public partial class MainWindowViewModel : ObservableObject
         IsDrawerOpen = false;
         try
         {
+            if (HostDevice != null)
+            {
+                await UseHostDeviceAsync();
+                return;
+            }
+
 #if ANDROID
             // Android is single-view: there is no Window to own a modal dialog, so host the picker
             // content in a ContentDialog overlay on the mobile view's TopLevel instead.
@@ -639,8 +737,11 @@ public partial class MainWindowViewModel : ObservableObject
             try { if (File.Exists(tempPath)) File.Delete(tempPath); } catch { /* best effort cleanup */ }
         }
 #else
-        // Await the dialog directly on the UI thread to prevent deadlocks
-        string? selectedFilePath = await _fileDialogService.SaveBinFileDialog();
+        // Await the dialog directly on the UI thread to prevent deadlocks. With a host reads folder, the dialog opens there
+        // with a dated name (the host can see the new read as soon as it is saved).
+        string? selectedFilePath = HostReadsFolder != null
+            ? await _fileDialogService.SaveBinFileDialog(HostReadsFolder, $"PCM_Read_{DateTime.Now:yyyyMMdd_HHmmss}.bin")
+            : await _fileDialogService.SaveBinFileDialog();
 
         if (string.IsNullOrWhiteSpace(selectedFilePath))
         {
@@ -820,7 +921,7 @@ public partial class MainWindowViewModel : ObservableObject
         StatusText = "Preparing for Comparison...";
 
         // FIX: Await the async file picker call
-        string? selectedFilePath = await _fileDialogService.OpenBinFileDialog();
+        string? selectedFilePath = await PickBinFileAsync();
 
         if (string.IsNullOrWhiteSpace(selectedFilePath))
         {
@@ -947,7 +1048,7 @@ public partial class MainWindowViewModel : ObservableObject
         StatusText = "Selecting file for validation...";
 
         // FIX 1: Await the file picker task cleanly
-        string? selectedFilePath = await _fileDialogService.OpenBinFileDialog();
+        string? selectedFilePath = await PickBinFileAsync();
 
         if (string.IsNullOrWhiteSpace(selectedFilePath))
         {
@@ -1085,7 +1186,7 @@ public partial class MainWindowViewModel : ObservableObject
 #endif
 
         // FIX 1: Await the file dialog picker
-        string? selectedFilePath = await _fileDialogService.OpenBinFileDialog();
+        string? selectedFilePath = await PickBinFileAsync();
 
         if (string.IsNullOrWhiteSpace(selectedFilePath))
         {

@@ -21,8 +21,10 @@ public interface IFileDialogService
     /// <summary>
     /// Prompts the user to choose a save destination for a .bin file.
     /// </summary>
+    /// <param name="startFolder">The folder to open the dialog in (created if missing), or null for the dialog's default.</param>
+    /// <param name="suggestedFileName">The file name to suggest, or null for "PCM_Read.bin".</param>
     /// <returns>The full path to save the file, or null if canceled.</returns>
-    Task<string?> SaveBinFileDialog();
+    Task<string?> SaveBinFileDialog(string? startFolder = null, string? suggestedFileName = null);
 
     /// <summary>
     /// Prompts the user to choose a save destination for a .bin file and returns the destination

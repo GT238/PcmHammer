@@ -10,6 +10,12 @@ namespace PCMHammerAvalonia.Services;
 
 public class FileDialogService(SettingsService settingsService) : IFileDialogService
 {
+    /// <summary>
+    /// Set by a program that shows the flasher beside other screens (PcmSuite: the open project's folder). When it is set and
+    /// exists, the BIN file picker starts there instead of in the last BIN folder. Null: the usual behaviour.
+    /// </summary>
+    public string? HostBinFolder { get; set; }
+
     private static IStorageProvider? GetStorageProvider()
     {
         if (Application.Current?.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
@@ -50,7 +56,9 @@ public class FileDialogService(SettingsService settingsService) : IFileDialogSer
         if (storageProvider == null) return null;
 
         IStorageFolder? suggestedStartLocation = null;
-        string? savedDir = settingsService.Settings.BinDirectory;
+        string? savedDir = !string.IsNullOrWhiteSpace(HostBinFolder) && Directory.Exists(HostBinFolder)
+            ? HostBinFolder
+            : settingsService.Settings.BinDirectory;
 
         if (!string.IsNullOrWhiteSpace(savedDir) && Directory.Exists(savedDir))
         {
@@ -89,16 +97,24 @@ public class FileDialogService(SettingsService settingsService) : IFileDialogSer
 #endif
     }
 
-    public async Task<string?> SaveBinFileDialog()
+    public async Task<string?> SaveBinFileDialog(string? startFolder = null, string? suggestedFileName = null)
     {
         var storageProvider = GetStorageProvider();
         if (storageProvider == null) return null;
+
+        IStorageFolder? startLocation = null;
+        if (!string.IsNullOrWhiteSpace(startFolder))
+        {
+            Directory.CreateDirectory(startFolder);
+            startLocation = await storageProvider.TryGetFolderFromPathAsync(startFolder);
+        }
 
         var options = new FilePickerSaveOptions
         {
             Title = "Save PCM Binary Content",
             DefaultExtension = "bin",
-            SuggestedFileName = "PCM_Read.bin",
+            SuggestedFileName = suggestedFileName ?? "PCM_Read.bin",
+            SuggestedStartLocation = startLocation,
             FileTypeChoices = [
                 new FilePickerFileType("Binary Files (*.bin)") { Patterns = ["*.bin"] },
                 FilePickerFileTypes.All
