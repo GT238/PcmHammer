@@ -128,6 +128,49 @@ public partial class MainWindowViewModel : ObservableObject
     /// </summary>
     public string? PreselectedBinPath { get; set; }
 
+    /// <summary>
+    /// Called before an operation that talks to the PCM (read, write, verify, read properties, change VIN, unlock, halt kernel),
+    /// so a host that shares the interface with another screen can make that screen let go of the bus first (PcmSuite: the
+    /// Logger stops logging). Return false to cancel the operation. Null: nothing to do.
+    /// </summary>
+    public Func<Task<bool>>? BeforeBusUse { get; set; }
+
+    /// <summary>Called when that operation has finished (or was cancelled), so the host can give the bus back. Null: nothing.</summary>
+    public Func<Task>? AfterBusUse { get; set; }
+
+    // True while an operation holds the bus through BeforeBusUse, so nested commands do not ask twice.
+    private bool _busInUse;
+
+    /// <summary>Run an operation that talks to the PCM, between <see cref="BeforeBusUse"/> and <see cref="AfterBusUse"/>.</summary>
+    private async Task WithBusAsync(Func<Task> operation)
+    {
+        if (_busInUse || (BeforeBusUse == null && AfterBusUse == null))
+        {
+            await operation();
+            return;
+        }
+
+        if (BeforeBusUse != null && !await BeforeBusUse())
+        {
+            StatusText = "Ready";
+            return;
+        }
+
+        _busInUse = true;
+        try
+        {
+            await operation();
+        }
+        finally
+        {
+            _busInUse = false;
+            if (AfterBusUse != null)
+            {
+                await AfterBusUse();
+            }
+        }
+    }
+
     /// <summary>The BIN for an operation: the host's preselected file once, else the file picker.</summary>
     private async Task<string?> PickBinFileAsync()
     {
@@ -241,33 +284,35 @@ public partial class MainWindowViewModel : ObservableObject
     public async Task ReadPCM()
     {
         IsDrawerOpen = false;
-        await ExecuteReadPCMAsync(true, PcmType.Undefined);
+        await WithBusAsync(() => ExecuteReadPCMAsync(true, PcmType.Undefined));
     }
 
     [RelayCommand(CanExecute = nameof(CanExecuteSelectedDevice))]
     public async Task VerifyPCM()
     {
         IsDrawerOpen = false;
-        await ExecuteVerificationAsync();
+        await WithBusAsync(ExecuteVerificationAsync);
     }
 
     [RelayCommand(CanExecute = nameof(CanExecuteSelectedDevice))]
-    public async Task ChangeVIN() => await ExecuteChangeVINAsync();
+    public async Task ChangeVIN() => await WithBusAsync(ExecuteChangeVINAsync);
 
     [RelayCommand(CanExecute = nameof(CanExecuteSelectedDevice))]
-    public async Task WriteParameters() => await ExecuteWritePCMAsync(WriteType.Parameters);
+    public async Task WriteParameters() => await WithBusAsync(() => ExecuteWritePCMAsync(WriteType.Parameters));
 
     [RelayCommand(CanExecute = nameof(CanExecuteSelectedDevice))]
-    public async Task WriteOSCalibrationBoot() => await ExecuteWritePCMAsync(WriteType.OsPlusCalibrationPlusBoot);
+    public async Task WriteOSCalibrationBoot() => await WithBusAsync(() => ExecuteWritePCMAsync(WriteType.OsPlusCalibrationPlusBoot));
 
     [RelayCommand(CanExecute = nameof(CanExecuteSelectedDevice))]
-    public async Task WriteFullFlashClone() => await ExecuteWritePCMAsync(WriteType.Full);
+    public async Task WriteFullFlashClone() => await WithBusAsync(() => ExecuteWritePCMAsync(WriteType.Full));
 
     [RelayCommand]
     public async Task TestFileChecksums() => await TestFileChecksumsAsync();
 
     [RelayCommand(CanExecute = nameof(CanExecuteSelectedDevice))]
-    public async Task BruteForceUnlock()
+    public async Task BruteForceUnlock() => await WithBusAsync(BruteForceUnlockCoreAsync);
+
+    private async Task BruteForceUnlockCoreAsync()
     {
         if (Vehicle == null) return;
 
@@ -285,7 +330,9 @@ public partial class MainWindowViewModel : ObservableObject
     }
 
     [RelayCommand(CanExecute = nameof(CanExecuteSelectedDevice))]
-    public async Task HaltRunningKernel()
+    public async Task HaltRunningKernel() => await WithBusAsync(HaltRunningKernelCoreAsync);
+
+    private async Task HaltRunningKernelCoreAsync()
     {
         if (Vehicle == null) return;
         if (IsOperationRunning) return;
@@ -666,7 +713,9 @@ public partial class MainWindowViewModel : ObservableObject
     }
 
     [RelayCommand(CanExecute = nameof(CanExecuteSelectedDevice))]
-    public async Task ReadProperties()
+    public async Task ReadProperties() => await WithBusAsync(ReadPropertiesCoreAsync);
+
+    private async Task ReadPropertiesCoreAsync()
     {
         IsDrawerOpen = false;
         StatusText = "Reading Properties...";
@@ -769,14 +818,14 @@ public partial class MainWindowViewModel : ObservableObject
     public async Task WritePCM()
     {
         IsDrawerOpen = false;
-        await ExecuteWritePCMAsyncWithDialog();
+        await WithBusAsync(ExecuteWritePCMAsyncWithDialog);
     }
 
     [RelayCommand(CanExecute = nameof(CanExecuteSelectedDevice))]
     public async Task TestWrite()
     {
         IsDrawerOpen = false;
-        await ExecuteWritePCMAsync(WriteType.TestWrite);
+        await WithBusAsync(() => ExecuteWritePCMAsync(WriteType.TestWrite));
     }
 
     [RelayCommand(CanExecute = nameof(CanExecuteSelectedDevice))]
