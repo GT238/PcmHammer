@@ -1288,16 +1288,21 @@ public partial class MainWindowViewModel : ViewModelBase
         this.IsLogging = false;
         this.IsRecording = false;
 
-        try
+        // An interface supplied by the host (HostDevice) belongs to the host: let go of it, but leave it open.
+        if (!_deviceFromHost)
         {
-            _device?.Dispose();
-        }
-        catch
-        {
-            // Best effort: the port is being released regardless.
+            try
+            {
+                _device?.Dispose();
+            }
+            catch
+            {
+                // Best effort: the port is being released regardless.
+            }
         }
 
         _device = null;
+        _deviceFromHost = false;
         _vehicle = null;
         _database = null;
         _profile = null;
@@ -1314,6 +1319,17 @@ public partial class MainWindowViewModel : ViewModelBase
         this.StatusText = "Disconnected.";
     }
 
+    /// <summary>
+    /// For a program that shows the Logger beside other screens (PcmSuite shows it beside the flasher): the host supplies the
+    /// interface, already opened and initialized, so its screens share one connection. When this is set, Connect asks the host
+    /// for the interface instead of finding one (null: the host has none connected), and Disconnect lets it go without closing
+    /// it, because the host owns it. Enable4x is the host's 4x setting. Not set (the Logger on its own): nothing changes.
+    /// </summary>
+    public Func<Task<(Device Device, bool Enable4x)?>>? HostDevice { get; set; }
+
+    // True while _device came from HostDevice, so Disconnect must not close it.
+    private bool _deviceFromHost;
+
     [RelayCommand]
     private async Task Connect()
     {
@@ -1325,6 +1341,22 @@ public partial class MainWindowViewModel : ViewModelBase
         try
         {
             string? portUsed = null;   // for the Devices summary once connected
+
+            if (this.HostDevice != null)
+            {
+                (Device Device, bool Enable4x)? host = await this.HostDevice();
+                if (host == null)
+                {
+                    this.StatusText = "No interface is connected. Connect one first.";
+                    return;
+                }
+
+                _device = host.Value.Device;
+                _deviceFromHost = true;
+                await this.CompleteConnection(host.Value.Enable4x, null);
+                return;
+            }
+
 #if !ANDROID
             // J2534 pass-through drivers are Windows-only; Android has no J2534 path, so it compiles
             // down to the serial branch below.
@@ -1377,11 +1409,35 @@ public partial class MainWindowViewModel : ViewModelBase
                 return;
             }
 
-            Protocol protocol = new();
-            ToolPresentNotifier notifier = new(_device, protocol, _logger);
-            _vehicle = new Vehicle(_device, protocol, _logger, notifier, string.Empty)
+            await this.CompleteConnection(this.Enable4x, portUsed);
+        }
+        catch (Exception exception)
+        {
+            this.StatusText = "Connect failed: " + exception.Message;
+        }
+    }
+
+    /// <summary>
+    /// With _device open and initialized (found here, or supplied by the host): identify the PCM, load its parameters and
+    /// profile, and start logging if that was asked for.
+    /// </summary>
+    private async Task CompleteConnection(bool enable4x, string? portUsed)
+    {
+        try
+        {
+            Device device = _device!;
+            if (_deviceFromHost)
             {
-                Enable4xReadWrite = this.Enable4x,
+                // A device the Logger opens itself starts on VPW. One shared with the flasher may have been left on another bus
+                // (a CAN PCM's read or write ends on CAN), and the Logger logs over VPW.
+                await device.SetProtocol(BusProtocol.VPW);
+            }
+
+            Protocol protocol = new();
+            ToolPresentNotifier notifier = new(device, protocol, _logger);
+            _vehicle = new Vehicle(device, protocol, _logger, notifier, string.Empty)
+            {
+                Enable4xReadWrite = enable4x,
             };
 
             // Look for the PCM on every bus the interface can reach (VPW, then CAN), as the WinForms
@@ -1392,7 +1448,15 @@ public partial class MainWindowViewModel : ViewModelBase
             DetectedModule? pcm = await _vehicle.DetectAndSelectPcm(CancellationToken.None);
             if (pcm == null)
             {
-                this.StatusText = $"Connected to {_device.GetDeviceType()}, but no PCM was found on VPW or CAN.";
+                this.StatusText = $"Connected to {device.GetDeviceType()}, but no PCM was found on VPW or CAN.";
+                if (_deviceFromHost)
+                {
+                    // Not connected after all: give the host's interface back rather than hold on to it.
+                    _device = null;
+                    _vehicle = null;
+                    _deviceFromHost = false;
+                }
+
                 return;
             }
 
@@ -1415,13 +1479,15 @@ public partial class MainWindowViewModel : ViewModelBase
             this.TryLoadDefaultProfile();
 
             this.IsConnected = true;
-            this.StatusText = $"Connected: {_device.GetDeviceType()}, OSID {_osid} on {bus}.";
+            this.StatusText = $"Connected: {device.GetDeviceType()}, OSID {_osid} on {bus}.";
 
             // Say what was actually found, not just what was asked for: "Auto-detect on COM2" becomes
             // "OBDX Pro VT on COM2 - CAN". Disconnect puts the selection back.
             this.DeviceSummary = portUsed != null
-                ? $"{_device.GetDeviceType()} on {portUsed} - {bus}"
-                : $"J2534: {this.SelectedJ2534Device} - {bus}";
+                ? $"{device.GetDeviceType()} on {portUsed} - {bus}"
+                : _deviceFromHost
+                    ? $"{device.GetDeviceType()} (shared) - {bus}"
+                    : $"J2534: {this.SelectedJ2534Device} - {bus}";
 
             // Auto start logging if asked and parameters are already selected (the Configuration option).
             if (this.AutoStartLogging && !this.IsLogging && this.BuildSelectedColumns().Count > 0)
@@ -1432,6 +1498,12 @@ public partial class MainWindowViewModel : ViewModelBase
         catch (Exception exception)
         {
             this.StatusText = "Connect failed: " + exception.Message;
+            if (_deviceFromHost && !this.IsConnected)
+            {
+                _device = null;
+                _vehicle = null;
+                _deviceFromHost = false;
+            }
         }
     }
 
