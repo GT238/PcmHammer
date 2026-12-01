@@ -98,10 +98,29 @@ namespace PcmHacking
         public IEnumerable<string> GetColumnNames() =>
             this.logger?.GetColumnNames() ?? Enumerable.Empty<string>();
 
-        public Task Close()
+        /// <summary>
+        /// Stop the PCM's data stream (a streaming logger's Suspend), then forget the logger. Without the stop, a PCM that streams
+        /// keeps sending log rows for a few seconds, until its tool-present timeout, and a session opened in that time - logging
+        /// started again right after it stopped, or another screen taking the same connection - starts among the old rows and gets
+        /// nothing. Best effort: the interface may already be gone.
+        /// </summary>
+        public async Task Close()
         {
+            Logger? closing = this.logger;
             this.logger = null;
-            return Task.CompletedTask;
+            if (closing == null)
+            {
+                return;
+            }
+
+            try
+            {
+                await closing.Suspend();
+            }
+            catch
+            {
+                // The interface is gone or not answering: nothing to stop.
+            }
         }
 
         public void Dispose()
