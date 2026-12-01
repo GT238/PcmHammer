@@ -1455,6 +1455,20 @@ public partial class MainWindowViewModel : ViewModelBase
             // Vehicle.LastDetectedBus is what makes the logging session poll a CAN PCM the CAN way.
             this.StatusText = "Looking for the PCM on VPW and CAN...";
             DetectedModule? pcm = await _vehicle.DetectAndSelectPcm(CancellationToken.None);
+            if (pcm == null && _deviceFromHost)
+            {
+                // The Logger on its own closes the interface on Disconnect and initializes (resets) it on Connect. A host keeps it
+                // open between sessions, so state left by the last one (another screen's, or a log just stopped) is still there.
+                // Do what Connect does on its own: initialize the interface, then ask again.
+                _logger.AddDebugMessage("The PCM did not answer through the host's interface; initializing the interface and asking again.");
+                this.StatusText = "The PCM did not answer. Re-initializing the interface and trying again...";
+                if (await device.Initialize())
+                {
+                    await device.SetProtocol(BusProtocol.VPW);
+                    pcm = await _vehicle.DetectAndSelectPcm(CancellationToken.None);
+                }
+            }
+
             if (pcm == null)
             {
                 this.StatusText = $"Connected to {device.GetDeviceType()}, but no PCM was found on VPW or CAN.";
