@@ -1404,6 +1404,20 @@ public partial class MainWindowViewModel : ViewModelBase
             };
 
             Response<uint> osResponse = await _vehicle.QueryOperatingSystemId(CancellationToken.None);
+            if (osResponse.Status != ResponseStatus.Success && _deviceFromHost)
+            {
+                // The Logger on its own closes the interface on Disconnect and initializes (resets) it on Connect. A host keeps it
+                // open between sessions, so state left by the last one (another screen's, or a log just stopped) is still there.
+                // Do what Connect does on its own: initialize the interface, then ask again.
+                _logger.AddDebugMessage("The PCM did not answer through the host's interface; initializing the interface and asking again.");
+                this.StatusText = "The PCM did not answer. Re-initializing the interface and trying again...";
+                if (await device.Initialize())
+                {
+                    await device.SetProtocol(BusProtocol.VPW);
+                    osResponse = await _vehicle.QueryOperatingSystemId(CancellationToken.None);
+                }
+            }
+
             if (osResponse.Status != ResponseStatus.Success)
             {
                 this.StatusText = $"Connected to {device.GetDeviceType()}, but could not identify the PCM.";
