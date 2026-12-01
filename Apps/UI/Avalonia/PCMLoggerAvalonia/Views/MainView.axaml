@@ -19,7 +19,8 @@
 
         <!-- Session toolbar (always visible, like the WinForms top strip) -->
         <StackPanel Grid.Row="0" Orientation="Horizontal" Spacing="6">
-            <Button Content="{Binding ConnectButtonText}" Command="{Binding ToggleConnectionCommand}" MinWidth="90"/>
+            <Button Content="{Binding ConnectButtonText}" Command="{Binding ToggleConnectionCommand}" MinWidth="90"
+                    IsVisible="{Binding !IsHostManaged}"/>
             <Button Content="{Binding StartStopButtonText}" Command="{Binding ToggleLoggingCommand}" MinWidth="110"/>
             <Button Content="{Binding RecordButtonText}" Command="{Binding ToggleRecordingCommand}"
                     IsEnabled="{Binding IsLogging}" MinWidth="110"/>
@@ -29,7 +30,7 @@
         <Grid Grid.Row="1" Margin="0,8,0,0" ColumnDefinitions="*,Auto">
 
         <!-- The WinForms-style tab bar: Configuration first, then the views (shown per the View toggles) -->
-        <TabControl Grid.Column="0">
+        <TabControl Grid.Column="0" x:Name="ViewTabs">
             <TabControl.Styles>
                 <!-- Smaller tab headers so all tabs fit on one line (FluentAvalonia defaults to ~24px) -->
                 <Style Selector="TabItem">
@@ -40,7 +41,7 @@
             </TabControl.Styles>
 
             <!-- Configuration: devices, paths, which views to show, theme, options -->
-            <TabItem Header="Configuration">
+            <TabItem Header="Configuration" IsVisible="{Binding !IsHostManaged}">
                 <ScrollViewer>
                     <StackPanel Spacing="14" Margin="4" MaxWidth="660" HorizontalAlignment="Left">
 

@@ -58,6 +58,8 @@ public partial class MainView : UserControl
             _responsiveVm.PropertyChanged += this.OnResponsiveVmPropertyChanged;
         }
 
+        this.LeaveHiddenConfigurationTab();
+
         this.UpdateResponsiveLayout();
     }
 
@@ -66,6 +68,20 @@ public partial class MainView : UserControl
         if (e.PropertyName == nameof(MainWindowViewModel.ShowPids))
         {
             this.UpdateResponsiveLayout();
+        }
+        else if (e.PropertyName == nameof(MainWindowViewModel.IsHostManaged))
+        {
+            this.LeaveHiddenConfigurationTab();
+        }
+    }
+
+    // When the host manages the connection and settings, the Configuration tab (the first) is hidden: do not leave it selected,
+    // which would show an empty page. Open on Parameters instead.
+    private void LeaveHiddenConfigurationTab()
+    {
+        if (_responsiveVm is { IsHostManaged: true } && this.ViewTabs is { SelectedIndex: 0 } tabs)
+        {
+            tabs.SelectedIndex = 1;
         }
     }
 
