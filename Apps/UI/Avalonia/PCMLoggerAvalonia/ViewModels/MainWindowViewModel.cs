@@ -1330,6 +1330,15 @@ public partial class MainWindowViewModel : ViewModelBase
     // True while _device came from HostDevice, so Disconnect must not close it.
     private bool _deviceFromHost;
 
+    /// <summary>
+    /// The host manages the connection and the settings (PcmSuite has a Setup page for them): the Connect button and the
+    /// Configuration tab are hidden, and the view opens on Parameters. The host connects and disconnects through
+    /// ConnectCommand and ToggleConnectionCommand, and can bind its own controls to the view, theme and auto-start properties.
+    /// False (the Logger on its own): nothing is hidden.
+    /// </summary>
+    [ObservableProperty]
+    private bool _isHostManaged;
+
     [RelayCommand]
     private async Task Connect()
     {
