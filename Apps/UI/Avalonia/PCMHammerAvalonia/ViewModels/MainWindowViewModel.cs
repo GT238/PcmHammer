@@ -1193,65 +1193,8 @@ public partial class MainWindowViewModel : ObservableObject
         if (Vehicle == null || PcmFlasher == null || IsOperationRunning)
             return;
 
-        bool useAutoPcmType;
-        PcmType selectedPcmType;
-
-#if ANDROID
-        var pickerViewModel = new PcmSelectViewModel();
-        pickerViewModel.SelectedPCMType = pickerViewModel.PCMTypes[0];
-
-        var pickerContent = new Views.DialogBoxes.PcmTypeSelectView { DataContext = pickerViewModel };
-        var typeDialog = new FluentAvalonia.UI.Controls.FAContentDialog
-        {
-            Title = "PCM Type",
-            Content = pickerContent,
-        };
-
-        bool typeAccepted = false;
-        pickerViewModel.RequestClose += () => typeDialog.Hide();
-        pickerViewModel.RequestAcceptandClose += () =>
-        {
-            typeAccepted = true;
-            typeDialog.Hide();
-        };
-
-        TopLevel? typeTopLevel = Views.MainView.Current is { } tv ? TopLevel.GetTopLevel(tv) : null;
-        if (typeTopLevel != null)
-            await typeDialog.ShowAsync(typeTopLevel);
-        else
-            await typeDialog.ShowAsync();
-
-        if (!typeAccepted)
-        {
-            _logger.AddUserMessage("Comparison canceled by user (dialog closed).");
-            StatusText = string.Empty;
-            return;
-        }
-
-        useAutoPcmType = pickerViewModel.SelectedPCMType == PcmType.Undefined;
-        selectedPcmType = pickerViewModel.SelectedPCMType;
-#else
-        // Resolve owner window for modal presentation
-        Window? activeWindow = (Application.Current?.ApplicationLifetime as IClassicDesktopStyleApplicationLifetime)?.MainWindow;
-        if (activeWindow == null)
-        {
-            _logger.AddUserMessage("Verification error: Unable to locate main window host.");
-            return;
-        }
-
-        PcmTypeSelectDialogBox desktopTypeDialog = new();
-        bool? dialogResult = await desktopTypeDialog.ShowDialog<bool?>(activeWindow);
-
-        if (dialogResult != true)
-        {
-            _logger.AddUserMessage("Comparison canceled by user (dialog closed).");
-            StatusText = string.Empty;
-            return;
-        }
-
-        useAutoPcmType = desktopTypeDialog.SelectedPCMType == PcmType.Undefined;
-        selectedPcmType = desktopTypeDialog.SelectedPCMType;
-#endif
+        // As in WinForms (the Verify button runs a Compare with automatic PCM detection): there is no
+        // PCM type question, just the file to compare against.
         StatusText = "Preparing for Comparison...";
 
         // FIX: Await the async file picker call
@@ -1271,16 +1214,14 @@ public partial class MainWindowViewModel : ObservableObject
             _cancellationTokenSource = new CancellationTokenSource();
             _currentWriteType = WriteType.Compare;
 
-            PcmType forcedPcmType = useAutoPcmType ? PcmType.Undefined : selectedPcmType;
-
             // On a worker thread, as for a read: the device calls block.
             PcmFlasher flasher = PcmFlasher;
             CancellationToken token = _cancellationTokenSource.Token;
             bool success = await Task.Run(() => flasher.WritePcmAsync(
                 WriteType.Compare,
                 selectedFilePath,
-                useAutoPcmType,
-                forcedPcmType,
+                useAutoPcmType: true,
+                selectedPcmType: PcmType.Undefined,
                 suppressOSIDWarning: false,
                 token));
 
